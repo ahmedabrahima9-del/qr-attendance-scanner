@@ -1,0 +1,180 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ماسح الحضور الذكي</title>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+<style>
+body {
+  background: #101729;
+  color: white;
+  font-family: Arial;
+  text-align: center;
+  padding: 15px;
+}
+.card {
+  max-width: 450px;
+  margin: 20px auto;
+  padding: 20px;
+  background: #1e293b;
+  border-radius: 15px;
+}
+button {
+  width: 100%;
+  padding: 15px;
+  margin: 8px 0;
+  border: 0;
+  border-radius: 10px;
+  background: #2563eb;
+  color: white;
+  font-size: 17px;
+}
+.stop { background: #dc2626; }
+#reader { margin-top: 15px; }
+#result {
+  background: #263449;
+  padding: 15px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+</style>
+</head>
+
+<body>
+
+<h2>ماسح الحضور الذكي</h2>
+
+<div class="card">
+  <h3>تسجيل حضور الطلاب</h3>
+
+  <button onclick="startScanner()">فتح الماسح المباشر</button>
+  <button class="stop" onclick="stopScanner()">إيقاف الكاميرا</button>
+
+  <div id="reader"></div>
+  <p id="result">النظام جاهز</p>
+</div>
+
+<script>
+
+// سنضع رابط Google Apps Script هنا لاحقاً
+const SCRIPT_URL = 'ضع_رابط_تطبيق_Google_هنا';
+
+let scanner = null;
+let running = false;
+let busy = false;
+
+function startScanner() {
+  const result = document.getElementById('result');
+
+  if (running || busy) return;
+
+  if (!navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia) {
+    result.textContent = 'المتصفح لا يدعم تشغيل الكاميرا.';
+    return;
+  }
+
+  if (typeof Html5Qrcode === 'undefined') {
+    result.textContent = 'تعذر تحميل مكتبة الماسح. تحقق من الإنترنت.';
+    return;
+  }
+
+  if (!scanner) {
+    scanner = new Html5Qrcode('reader');
+  }
+
+  result.textContent = 'جاري فتح الكاميرا...';
+
+  scanner.start(
+    { facingMode: 'environment' },
+    {
+      fps: 10,
+      qrbox: { width: 230, height: 230 }
+    },
+    onScan
+  ).then(() => {
+    running = true;
+    result.textContent = 'وجّه الكاميرا نحو رمز الطالب';
+  }).catch(error => {
+    result.textContent = 'خطأ الكاميرا: ' + error;
+  });
+}
+
+async function stopScanner() {
+  if (!scanner || !running) return;
+
+  try {
+    await scanner.stop();
+    running = false;
+    document.getElementById('result').textContent =
+      'تم إيقاف الكاميرا';
+  } catch (error) {
+    document.getElementById('result').textContent =
+      'تعذر إيقاف الكاميرا: ' + error;
+  }
+}
+
+async function onScan(qr) {
+  if (busy) return;
+
+  busy = true;
+
+  try {
+    await scanner.stop();
+    running = false;
+  } catch (error) {}
+
+  sendAttendance(qr);
+}
+
+function sendAttendance(qr) {
+  const result = document.getElementById('result');
+
+  result.textContent = 'جاري تسجيل الحضور...';
+
+  if (SCRIPT_URL === 'ضع_رابط_تطبيق_Google_هنا') {
+    result.textContent = 'لم يتم ربط Google Sheets بعد.';
+    busy = false;
+    return;
+  }
+
+  const callbackName = 'attendanceCallback';
+
+  window[callbackName] = function(response) {
+    result.textContent = response.message || 'تم استلام الرد';
+
+    script.remove();
+    delete window[callbackName];
+
+    setTimeout(() => {
+      busy = false;
+      startScanner();
+    }, 1800);
+  };
+
+  const script = document.createElement('script');
+
+  script.onerror = function() {
+    result.textContent = 'تعذر الاتصال بنظام الحضور.';
+    script.remove();
+    delete window[callbackName];
+    busy = false;
+  };
+
+  script.src =
+    SCRIPT_URL +
+    '?action=scan&qr=' + encodeURIComponent(qr) +
+    '&callback=' + callbackName +
+    '&t=' + Date.now();
+
+  document.body.appendChild(script);
+}
+
+</script>
+
+</body>
+</html>
