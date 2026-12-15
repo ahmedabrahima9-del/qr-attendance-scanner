@@ -1,0 +1,330 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نظام حضور الطلاب</title>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: #101729;
+  color: white;
+  margin: 0;
+  padding: 15px;
+  text-align: center;
+}
+.container { max-width: 480px; margin: auto; }
+.card {
+  background: #1e293b;
+  padding: 16px;
+  margin: 14px 0;
+  border-radius: 16px;
+}
+button {
+  width: 100%;
+  padding: 14px;
+  margin: 7px 0;
+  border: none;
+  border-radius: 10px;
+  background: #2563eb;
+  color: white;
+  font-size: 17px;
+}
+.stop { background: #dc2626; }
+input {
+  width: 90%;
+  padding: 13px;
+  border-radius: 9px;
+  border: none;
+  margin: 8px;
+  text-align: center;
+}
+.student {
+  background: #263449;
+  padding: 14px;
+  margin: 12px 0;
+  border-radius: 12px;
+}
+.student img {
+  width: 190px;
+  height: 190px;
+  background: white;
+  padding: 5px;
+  border-radius: 8px;
+}
+#result {
+  padding: 12px;
+  margin: 12px 0;
+  background: #263449;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+#reader {
+  width: 100%;
+  margin: 12px auto;
+  overflow: hidden;
+  border-radius: 12px;
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<h2>ماسح الحضور الذكي</h2>
+
+<div class="card">
+  <h3>تسجيل الحضور</h3>
+
+  <button onclick="startScanner()">
+    📷 فتح الماسح المباشر
+  </button>
+
+  <button class="stop" onclick="stopScanner()">
+    إيقاف الكاميرا
+  </button>
+
+  <div id="reader"></div>
+
+  <p>أو أدخل رمز الطالب يدوياً</p>
+  <input id="manualQR" placeholder="أدخل رمز الطالب">
+  <button onclick="manualRegister()">تسجيل يدوي</button>
+
+  <div id="result">النظام جاهز</div>
+</div>
+
+<div class="card">
+  <h3>قائمة الطلاب والباركود</h3>
+
+  <button onclick="generateCodes()">
+    إصدار الباركود لجميع الطلاب
+  </button>
+
+  <button onclick="loadStudents()">
+    عرض الطلاب والباركود
+  </button>
+
+  <div id="students">اضغط لعرض الطلاب</div>
+</div>
+
+</div>
+
+<script>
+let scanner = null;
+let scanning = false;
+let starting = false;
+let processing = false;
+
+function startScanner() {
+  const result = document.getElementById('result');
+
+  if (scanning || starting || processing) return;
+
+  if (!window.isSecureContext) {
+    result.textContent = 'الموقع ليس في اتصال آمن. افتحه من رابط Google Apps Script الأصلي.';
+    return;
+  }
+
+  if (typeof Html5Qrcode === 'undefined') {
+    result.textContent = 'مكتبة الماسح لم تعمل. تحقق من الإنترنت وأعد تحميل الصفحة.';
+    return;
+  }
+
+  if (!scanner) {
+    scanner = new Html5Qrcode('reader');
+  }
+
+  starting = true;
+  result.textContent = 'جاري تشغيل الكاميرا...';
+
+  Html5Qrcode.getCameras()
+    .then(cameras => {
+      if (!cameras || cameras.length === 0) {
+        throw new Error('لم يتم العثور على كاميرا في الهاتف');
+      }
+
+      // اختيار الكاميرا الخلفية إن أمكن
+      const backCamera = cameras.find(camera =>
+        /back|rear|environment|خلفية/i.test(camera.label)
+      );
+
+      const cameraId = backCamera
+        ? backCamera.id
+        : cameras[cameras.length - 1].id;
+
+      return scanner.start(
+        cameraId,
+        {
+          fps: 10,
+          qrbox: { width: 230, height: 230 },
+          aspectRatio: 1
+        },
+        onScanSuccess,
+        function() {}
+      );
+    })
+    .then(() => {
+      scanning = true;
+      starting = false;
+      result.textContent = 'الكاميرا تعمل. وجّهها نحو رمز QR.';
+    })
+    .catch(error => {
+      scanning = false;
+      starting = false;
+
+      let message = String(error);
+
+      if (/NotAllowedError|Permission|denied/i.test(message)) {
+        message = 'تم رفض إذن الكاميرا. اسمح لمتصفح Chrome باستخدام الكاميرا من إعدادات الموقع.';
+      } else if (/NotFoundError|Requested device not found/i.test(message)) {
+        message = 'لم يتم العثور على كاميرا متاحة.';
+      } else if (/NotReadableError|TrackStartError/i.test(message)) {
+        message = 'الكاميرا مستخدمة بواسطة تطبيق آخر. أغلق التطبيقات التي تستخدمها وحاول مجدداً.';
+      } else if (/OverconstrainedError/i.test(message)) {
+        message = 'تعذر تشغيل الكاميرا المطلوبة. جرّب مرة أخرى.';
+      }
+
+      result.textContent = 'خطأ تشغيل الكاميرا: ' + message;
+    });
+}
+
+async function stopScanner() {
+  const result = document.getElementById('result');
+
+  if (!scanner || !scanning) {
+    result.textContent = 'الكاميرا غير مشغلة حالياً';
+    return;
+  }
+
+  try {
+    await scanner.stop();
+    scanning = false;
+    result.textContent = 'تم إيقاف الكاميرا';
+  } catch (error) {
+    result.textContent = 'تعذر إيقاف الكاميرا: ' + error;
+  }
+}
+
+async function onScanSuccess(decodedText) {
+  if (processing) return;
+
+  processing = true;
+  scanning = false;
+
+  try {
+    await scanner.stop();
+  } catch (error) {}
+
+  registerQR(decodedText, true);
+}
+
+function manualRegister() {
+  const qr = document.getElementById('manualQR').value.trim();
+
+  if (!qr) {
+    document.getElementById('result').textContent =
+      'أدخل رمز الطالب أولاً';
+    return;
+  }
+
+  registerQR(qr, false);
+}
+
+function registerQR(qr, fromCamera) {
+  const result = document.getElementById('result');
+  result.textContent = 'جاري تسجيل الحضور...';
+
+  google.script.run
+    .withSuccessHandler(response => {
+      result.textContent = response.message;
+      document.getElementById('manualQR').value = '';
+
+      if (fromCamera) {
+        setTimeout(() => {
+          processing = false;
+          startScanner();
+        }, 1500);
+      }
+    })
+    .withFailureHandler(error => {
+      showError(error);
+
+      if (fromCamera) {
+        setTimeout(() => {
+          processing = false;
+          startScanner();
+        }, 1500);
+      }
+    })
+    .markAttendance(qr);
+}
+
+function generateCodes() {
+  const result = document.getElementById('result');
+  result.textContent = 'جاري إصدار الباركود...';
+
+  google.script.run
+    .withSuccessHandler(message => {
+      result.textContent = message;
+      loadStudents();
+    })
+    .withFailureHandler(showError)
+    .generateQRCodes();
+}
+
+function loadStudents() {
+  const area = document.getElementById('students');
+  area.innerHTML = 'جاري تحميل الطلاب...';
+
+  google.script.run
+    .withSuccessHandler(data => {
+      area.innerHTML = '';
+
+      if (!data || data.length === 0) {
+        area.textContent = 'لا يوجد طلاب. تأكد من بيانات الطلاب وإصدار الباركود.';
+        return;
+      }
+
+      data.forEach(student => {
+        const div = document.createElement('div');
+        div.className = 'student';
+
+        const name = document.createElement('h3');
+        name.textContent = student.name;
+
+        const id = document.createElement('p');
+        id.textContent = 'الرقم الجامعي: ' + student.id;
+
+        const img = document.createElement('img');
+        img.alt = 'QR Code';
+        img.src =
+          'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data='
+          + encodeURIComponent(student.qr);
+
+        const code = document.createElement('p');
+        code.textContent = student.qr;
+
+        div.appendChild(name);
+        div.appendChild(id);
+        div.appendChild(img);
+        div.appendChild(code);
+
+        area.appendChild(div);
+      });
+    })
+    .withFailureHandler(showError)
+    .getStudents();
+}
+
+function showError(error) {
+  document.getElementById('result').textContent =
+    'حدث خطأ: ' + (error.message || error);
+}
+</script>
+
+</body>
+</html>
