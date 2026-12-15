@@ -1,0 +1,172 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>نظام حضور الطلاب</title>
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f1f5f9;
+      text-align: center;
+      padding: 20px;
+      margin: 0;
+    }
+
+    .container {
+      max-width: 450px;
+      margin: 25px auto;
+      background: white;
+      padding: 20px;
+      border-radius: 15px;
+      box-shadow: 0 3px 12px #0002;
+    }
+
+    h2 { color: #123b62; }
+
+    #reader {
+      width: 100%;
+      margin: 20px auto;
+    }
+
+    button {
+      background: #176b45;
+      color: white;
+      border: none;
+      padding: 13px 22px;
+      border-radius: 8px;
+      font-size: 17px;
+      cursor: pointer;
+      margin: 7px;
+    }
+
+    button.stop { background: #b42318; }
+
+    #result {
+      margin-top: 18px;
+      padding: 14px;
+      border-radius: 8px;
+      background: #f1f5f9;
+      font-size: 17px;
+      line-height: 1.7;
+    }
+
+    .success { color: #137333; }
+    .error { color: #b42318; }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h2>نظام حضور الطلاب</h2>
+    <p>وجّه الكاميرا نحو باركود الطالب لتسجيل الحضور</p>
+
+    <div id="reader"></div>
+
+    <button onclick="startScanner()">تشغيل الكاميرا</button>
+    <button class="stop" onclick="stopScanner()">إيقاف الكاميرا</button>
+
+    <div id="result">الكاميرا متوقفة</div>
+  </div>
+
+  <script>
+    const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycby2UnJ5mun64JDvAP9SQ2tajqkAozIepyT5-uKJIfinjBMxUOqCem-CPn219hiTmQoEGQ/exec';
+
+    let scanner = null;
+    let processing = false;
+
+    function showResult(message, type) {
+      const result = document.getElementById('result');
+      result.textContent = message;
+      result.className = type || '';
+    }
+
+    function startScanner() {
+      if (!scanner) {
+        scanner = new Html5Qrcode("reader");
+      }
+
+      showResult("جاري تشغيل الكاميرا...", "");
+
+      scanner.start(
+        { facingMode: "environment" },
+        {
+          fps: 10,
+          qrbox: { width: 250, height: 250 }
+        },
+        onScanSuccess,
+        () => {}
+      ).then(() => {
+        showResult("الكاميرا تعمل، وجّهها نحو الباركود", "success");
+      }).catch(error => {
+        showResult("تعذر تشغيل الكاميرا: " + error, "error");
+      });
+    }
+
+    async function onScanSuccess(decodedText) {
+      if (processing) return;
+
+      processing = true;
+      showResult("تم قراءة الباركود، جاري تسجيل الحضور...", "");
+
+      try {
+        const callbackName = "attendanceCallback";
+
+        window[callbackName] = function(response) {
+          showResult(
+            response.message,
+            response.success ? "success" : "error"
+          );
+
+          delete window[callbackName];
+          processing = false;
+        };
+
+        const script = document.createElement("script");
+
+        script.src =
+          SCRIPT_URL +
+          "?action=scan" +
+          "&qr=" + encodeURIComponent(decodedText) +
+          "&callback=" + callbackName +
+          "&t=" + Date.now();
+
+        script.onerror = function() {
+          showResult("فشل الاتصال بالنظام، تأكد من رابط النشر", "error");
+          delete window[callbackName];
+          processing = false;
+        };
+
+        document.body.appendChild(script);
+
+        setTimeout(() => {
+          if (processing) {
+            showResult("انتهت مهلة الاتصال، حاول مرة أخرى", "error");
+            delete window[callbackName];
+            processing = false;
+          }
+          script.remove();
+        }, 15000);
+
+      } catch (error) {
+        showResult("حدث خطأ: " + error.message, "error");
+        processing = false;
+      }
+    }
+
+    function stopScanner() {
+      if (scanner && scanner.isScanning) {
+        scanner.stop().then(() => {
+          showResult("تم إيقاف الكاميرا", "");
+        }).catch(error => {
+          showResult("تعذر إيقاف الكاميرا", "error");
+        });
+      }
+    }
+  </script>
+</body>
+</html>
